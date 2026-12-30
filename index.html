@@ -748,7 +748,7 @@ new ToolCtrl().addTo(map);
 map.on('moveend',save);
 map.on('click',e=>{if(batch)return;/* batch mode: taps on features toggle selection, empty map does nothing */
  const sn=snap(e.latlng);
- if(mode==='add'){if(!confirmLeave('Add a new tree anyway?'))return;const t=deskInit(newTree());t.lat=sn.lat;t.lon=sn.lng;T.push(t);setMode('add');/* one tree per press of ＋ Add */select(t);save()}
+ if(mode==='add'){if(!confirmLeave('Add a new tree anyway?'))return;const t=deskInit(newTree());t.lat=sn.lat;t.lon=sn.lng;T.push(t);if(window.treeCopyTemplateNew)window.treeCopyTemplateNew(t);setMode('add');/* one tree per press of ＋ Add */select(t);save()}
  else if(mode==='queue'){const t=sel&&sel.lat==null?sel:T.find(x=>x.lat==null);if(!t)return setMode('queue');
   t.lat=sn.lat;t.lon=sn.lng;
   const n=T.find(x=>x.lat==null&&x!==t);if(n)select(n);else{setMode('queue');select(t)}save()}
@@ -1028,7 +1028,7 @@ $('bMClr').onclick=mkClear;
 $('bPoly').onclick=()=>setMode('poly');$('bUndo').onclick=()=>{pts.pop();draft();banner()};$('bAV').onclick=()=>setMode('addv');$('bDV').onclick=()=>setMode('delv');
 $('bFin').onclick=()=>{if(pts.length<3)return alert('Add at least 3 points');
  if(noteDraw){const n={ref:noteRef(),kind:'Area',notes:'',ll:pts.slice()};SN.push(n);cancelDraft();setMode('poly');nSelect(n,true);save();return}if(!confirmLeave('Create the new polygon anyway?'))return;const kind='Group';
- const p={ref:nextRef('G'),kind,sp:'',n:1,d1:300,d2:0,d3:0,d4:0,d5:0,h:0,cn:3,ce:3,cs:3,cw:3,cc:0,age:'',cond:'',notes:'',fd:'',fh:0,cat:'',...extraFields(),ll:pts.slice()};PG.push(p);cancelDraft();setMode('poly');selectP(p);save();pf.querySelector('[data-k=kind]').focus()};
+ const p={ref:nextRef('G'),kind,sp:'',n:1,d1:300,d2:0,d3:0,d4:0,d5:0,h:0,cn:3,ce:3,cs:3,cw:3,cc:0,age:'',cond:'',notes:'',fd:'',fh:0,cat:'',...extraFields(),ll:pts.slice()};PG.push(p);if(window.treeCopyTemplateNew)window.treeCopyTemplateNew(p);cancelDraft();setMode('poly');selectP(p);save();pf.querySelector('[data-k=kind]').focus()};
 
 // ---------- offline maps
 let odl={stop:0};
@@ -2123,7 +2123,7 @@ $('bn').addEventListener('click',e=>{if(e.target.id==='bxEnd'){e.stopPropagation
  if(e.target.id==='bMNew'){e.stopPropagation();cancelMeas();return banner()}
  if(e.target.id==='bMKeep'){e.stopPropagation();return mKeep()}if(e.target.id==='bMKClr'){e.stopPropagation();return mkClear()}
  if(e.target.id==='bMTree'&&mode==='meas'&&mpts.length>1&&mEndSet){e.stopPropagation();/* new tree at the last measured point, e.g. a tree base located by offset from a mapped feature */
-  const p=mpts[mpts.length-1];if(!confirmLeave('Add a new tree anyway?'))return;const t=deskInit(newTree());t.lat=p[0];t.lon=p[1];T.push(t);setMode(null);select(t);save()}});
+  const p=mpts[mpts.length-1];if(!confirmLeave('Add a new tree anyway?'))return;const t=deskInit(newTree());t.lat=p[0];t.lon=p[1];T.push(t);if(window.treeCopyTemplateNew)window.treeCopyTemplateNew(t);setMode(null);select(t);save()}});
 const NHD=['Ref','Type','Notes','Latitude (WGS84)','Longitude (WGS84)','Easting (OSGB36)','Northing (OSGB36)','Area (m2)','Perimeter (m)','Vertices (lat,lon)','Vertices (OSGB E,N)'];
 function nSheet(wb){const rows=[...SN].sort((a,b)=>natCmp(a.ref,b.ref)).map(n=>{if(n.kind==='Area'){const c=turf.centerOfMass(feat(n)).geometry.coordinates,e=proj4('EPSG:4326','EPSG:27700',c);
   return[n.ref,'Area',n.notes||'',+c[1].toFixed(8),+c[0].toFixed(8),+e[0].toFixed(2),+e[1].toFixed(2),+gA(n).toFixed(1),+gPer(n).toFixed(1),n.ll.map(v=>v[0].toFixed(8)+','+v[1].toFixed(8)).join('; '),n.ll.map(v=>{const q=proj4('EPSG:4326','EPSG:27700',[v[1],v[0]]);return q[0].toFixed(2)+','+q[1].toFixed(2)}).join('; ')]}
@@ -2389,6 +2389,51 @@ async function ccExport(){if(typeof ExcelJS==='undefined')return alert('The expo
 $('ccExp').onclick=async()=>{try{await ccExport()}catch(e){alert('Canopy cover export failed: '+e.message)}};
 
 if(+(META.ccMap||0))setTimeout(()=>{try{ccOverlay(ccRows())}catch(x){}},600);
+
+// Copy survey attributes: independent of the existing geometry-copy tool.
+(function(){
+ const groups={
+  'Species':['sp'],
+  'Basic details':['sp','age','cond'],
+  'Measurements':['n','d1','d2','d3','d4','d5','h','cn','ce','cs','cw','cc','fd','fh'],
+  'Assessment':['cat','notes','rec','wp','qs','qt','qb','qp'],
+  'All survey data':[]
+ };
+ const forbidden=new Set(['ref','lat','lon','ll','kind','id','uid','sd','by','rot','desk','est','ph','li','st']);
+ const eligible=o=>Object.keys(o).filter(k=>!forbidden.has(k)&&!k.startsWith('_')&&typeof o[k]!=='object'&&typeof o[k]!=='function');
+ let template=null,undo=null,chosen=null;
+ const btn=document.createElement('button');btn.id='bCopyData';btn.type='button';btn.textContent='📋';btn.setAttribute('aria-label','Copy survey data');btn.title='Copy survey attributes from another plotted feature';btn.className='ctx';
+ $('bCopy').insertAdjacentElement('afterend',btn);
+ const overlay=document.createElement('div');overlay.id='copyDataOverlay';overlay.hidden=true;
+ overlay.innerHTML=`<div class="copyDataPanel" role="dialog" aria-modal="true" aria-label="Copy survey data"><h3>📋 Copy survey data</h3><p id="copyDest"></p><label>Copy from <select id="copySource"></select></label><div class="copyButtons"><button type="button" id="copyMap">Choose on map</button><button type="button" id="copyTemplate">Use saved template</button></div><label>Preset <select id="copyPreset"><option>Basic details</option><option>Species</option><option>Measurements</option><option>Assessment</option><option>All survey data</option></select></label><div class="copyChecks" id="copyChecks"></div><label class="copyRow"><input type="checkbox" id="copyEmpty"> Only fill empty fields</label><label class="copyRow"><input type="checkbox" id="copyReuse"> Use selected fields for subsequently drawn features</label><div class="copyButtons"><button type="button" id="copyAll">Select all</button><button type="button" id="copyNone">Clear</button></div><div id="copyStatus" role="status"></div><div class="copyButtons"><button type="button" id="copyApply">Apply data</button><button type="button" id="copyCancel">Cancel</button></div></div>`;
+ document.body.append(overlay);
+ const style=document.createElement('style');style.textContent=`#copyDataOverlay[hidden]{display:none}#copyDataOverlay{position:fixed;inset:0;background:#0008;z-index:5000;display:flex;align-items:center;justify-content:center;padding:12px}.copyDataPanel{background:white;color:#222;border-radius:10px;padding:15px;width:min(470px,100%);max-height:90dvh;overflow:auto}.copyDataPanel h3{margin:0 0 8px}.copyDataPanel label:not(.copyRow){display:block;margin:8px 0}.copyDataPanel select{margin-top:4px;min-height:38px}.copyChecks{max-height:32dvh;overflow:auto;display:grid;grid-template-columns:1fr 1fr;gap:4px;border:1px solid #ddd;padding:8px;border-radius:6px}.copyChecks label,.copyRow{display:flex;align-items:center;gap:6px;font-size:12px}.copyChecks input,.copyRow input{width:auto;flex:none}.copyButtons{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}.copyButtons button{flex:1;white-space:normal}#copyApply{background:#1f3d2b;color:white}#copyStatus{font-size:12px;color:#925000;margin-top:8px}`;style.textContent += '#bCopyData{display:flex!important;align-items:center!important;justify-content:center!important;text-align:center!important;padding:0!important;font-size:20px!important;line-height:1!important;width:46px!important;min-width:46px!important;flex:0 0 46px!important;height:40px!important;min-height:40px!important;}';document.head.append(style);
+ const el=id=>document.getElementById(id),current=()=>selP||sel;
+ function sources(){return [...T.filter(t=>t.lat!=null),...PG].filter(o=>o!==current())}
+ function updateSource(){const arr=sources();el('copySource').innerHTML=arr.map((o,i)=>`<option value="${i}">${esc(o.ref||'?')} · ${esc(o.sp||o.kind||'Tree')}</option>`).join('');chosen=arr[0]||null;el('copyTemplate').disabled=!template;showFields()}
+ function source(){return el('copySource').value==='template'?template.data:chosen}
+ function showFields(){const src=source(),dest=current();if(!src||!dest){el('copyChecks').innerHTML='No source available';return}const keys=eligible(src).filter(k=>k in dest || ['sp','age','cond','notes','cat','rec','wp','qs','qt','qb','qp'].includes(k));const preset=el('copyPreset').value;const selected=groups[preset].length?groups[preset]:keys;el('copyChecks').innerHTML=keys.map(k=>`<label><input type="checkbox" value="${k}" ${selected.includes(k)?'checked':''}>${esc(({sp:'Species',n:'Number of stems',h:'Height',cn:'Crown N',ce:'Crown E',cs:'Crown S',cw:'Crown W',cc:'Crown clearance',cat:'Retention category',cond:'Condition',age:'Age class',notes:'Notes',rec:'Recommendations',wp:'Work priority',fd:'FSB direction',fh:'FSB height',qs:'QTRA size',qt:'QTRA target',qp:'QTRA probability'}[k]||k))}</label>`).join('')}
+ function open(){if(!current())return alert('Select a destination feature first.');el('copyDest').textContent='Destination: '+current().ref+' (position and geometry preserved)';el('copyStatus').textContent='';el('copyPreset').value='Basic details';updateSource();overlay.hidden=false}
+ btn.onclick=open;
+ el('copySource').onchange=()=>{chosen=sources()[Number(el('copySource').value)]||null;showFields()};
+ el('copyPreset').onchange=showFields;
+ el('copyAll').onclick=()=>el('copyChecks').querySelectorAll('input').forEach(c=>c.checked=true);
+ el('copyNone').onclick=()=>el('copyChecks').querySelectorAll('input').forEach(c=>c.checked=false);
+ el('copyCancel').onclick=()=>overlay.hidden=true;
+ el('copyTemplate').onclick=()=>{if(!template)return;chosen=template;el('copySource').innerHTML='<option value="template">Saved template</option>';showFields()};
+ el('copyMap').onclick=()=>{overlay.hidden=true;alert('Select the source feature on the map, then open 📋 Data again. The previously selected destination is retained.');window.copyDataDestination=current();window.copyDataPicking=true};
+ const originalSelect=select,originalSelectP=selectP;
+ // Preserve the destination when picking a source using the existing map selection handlers.
+ select=function(o){if(window.copyDataPicking&&o){chosen=o;window.copyDataPicking=false;originalSelect(window.copyDataDestination);open();const ix=sources().indexOf(o);if(ix>=0){el('copySource').value=String(ix);chosen=o;showFields()}return}originalSelect(o)};
+ selectP=function(o){if(window.copyDataPicking&&o){chosen=o;window.copyDataPicking=false;originalSelectP(window.copyDataDestination);open();const ix=sources().indexOf(o);if(ix>=0){el('copySource').value=String(ix);chosen=o;showFields()}return}originalSelectP(o)};
+ function apply(src,dst,keys,empty){const before={};let n=0;for(const k of keys){if(forbidden.has(k)||!(k in src))continue;if(empty&&dst[k]!==''&&dst[k]!=null&&dst[k]!==0)continue;before[k]=dst[k];dst[k]=src[k];n++}return {before,n}}
+ el('copyApply').onclick=()=>{const dst=current(),src=source();if(!dst||!src||dst===src)return el('copyStatus').textContent='Choose a different source.';const keys=[...el('copyChecks').querySelectorAll('input:checked')].map(x=>x.value);if(!keys.length)return el('copyStatus').textContent='Select at least one field.';const empty=el('copyEmpty').checked;const result=apply(src,dst,keys,empty);undo={dst,before:result.before};if(el('copyReuse').checked)template={data:structuredClone(Object.fromEntries(keys.filter(k=>k in src).map(k=>[k,src[k]]))),keys,empty};if(T.includes(dst)){draw(dst);fill(dst)}else{drawP(dst);fillP(dst)}list();save();overlay.hidden=true;alert(result.n+' survey fields copied to '+dst.ref+'. Review measurements and observations before relying on them.')};
+ function useTemplate(o){if(!template)return;apply(template.data,o,template.keys,template.empty);if(T.includes(o)){draw(o);fill(o)}else{drawP(o);fillP(o)}list();save()}
+ window.treeCopyTemplateNew=useTemplate;
+ const menuBtn=document.createElement('button');menuBtn.type='button';menuBtn.textContent='📋 Copy data / template…';menuBtn.onclick=()=>{$('menu').hidden=true;open()};$('menu').append(menuBtn);
+ const undoBtn=document.createElement('button');undoBtn.type='button';undoBtn.textContent='↶ Undo last data copy';undoBtn.onclick=()=>{if(!undo)return alert('Nothing to undo.');Object.assign(undo.dst,undo.before);if(T.includes(undo.dst)){draw(undo.dst);fill(undo.dst)}else if(PG.includes(undo.dst)){drawP(undo.dst);fillP(undo.dst)}undo=null;list();save()};$('menu').append(undoBtn);
+ const clearBtn=document.createElement('button');clearBtn.type='button';clearBtn.textContent='Clear copy template';clearBtn.onclick=()=>{template=null;alert('Copy template cleared.')};$('menu').append(clearBtn);
+})();
 </script>
 <div id="aerialPanel" hidden>
  <div class="aerial-head"><strong>🖼 Aerial image overlay</strong><button id="aerialClose" type="button" aria-label="Close aerial controls">✕</button></div>
